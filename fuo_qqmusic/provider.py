@@ -231,6 +231,22 @@ class QQProvider(AbstractProvider, ProviderV2):
             hot_comments.append(comment)
         return hot_comments
 
+    def song_list_comments(self, song, *, sort: str = 'hot', limit=10):
+        comments = self.api.get_comments(song.identifier, sort=sort, limit=limit)
+        return [CommentModel(
+            identifier=comment['CmId'],
+            source=SOURCE,
+            user=BriefUserModel(
+                identifier=comment['EncryptUin'],
+                source=SOURCE,
+                name=comment['Nick'],
+                state=ModelState.not_exists,
+            ),
+            content=comment['Content'],
+            liked_count=comment['PraiseNum'],
+            time=comment['PubTime'],
+        ) for comment in comments]
+
     def song_get_media(self, song, quality: Quality.Audio) -> Optional[Media]:
         """Get song's media by a specified quality
 

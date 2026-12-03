@@ -1,5 +1,69 @@
-from fuo_qqmusic.api import API
+from unittest.mock import patch
+
 import pytest
+
+from fuo_qqmusic.api import API
+from fuo_qqmusic.excs import QQIOError
+
+
+@pytest.mark.parametrize(('sort', 'method', 'extra_params'), [
+    ('hot', 'GetHotCommentList', {'HotType': 1, 'WithAirborne': 0}),
+    ('recommended', 'GetRecCommentList', {
+        'Flag': 1, 'CmListUIVer': 1, 'AudioEnable': 0,
+    }),
+    ('latest', 'GetNewCommentList', {
+        'HashTagID': '', 'SelfSeeEnable': 1, 'AudioEnable': 0,
+    }),
+])
+def test_get_comments_requests_selected_order(sort, method, extra_params):
+    api = API()
+    comments = [{'CmId': 'second'}, {'CmId': 'first'}]
+    response = {'req_0': {'code': 0, 'data': {
+        'SubCode': 0, 'CommentList': {'Comments': comments},
+    }}}
+
+    with patch.object(api, 'rpc', return_value=response) as rpc:
+        assert api.get_comments('97773', sort=sort, limit=2) == comments
+
+    rpc.assert_called_once_with({'req_0': {
+        'module': 'music.globalComment.CommentRead',
+        'method': method,
+        'param': {
+            'BizType': 1, 'BizId': '97773', 'PageNum': 0, 'PageSize': 2,
+            'LastCommentSeqNo': '', 'PicEnable': 1, **extra_params,
+        },
+    }})
+
+
+def test_get_comments_limits_extra_pinned_comments():
+    api = API()
+    comments = [{'CmId': str(i)} for i in range(11)]
+    response = {'req_0': {'code': 0, 'data': {
+        'SubCode': 0, 'CommentList': {'Comments': comments},
+    }}}
+
+    with patch.object(api, 'rpc', return_value=response):
+        assert api.get_comments('97773') == comments[:10]
+
+
+@pytest.mark.parametrize('response', [
+    {'req_0': {'code': 10000}},
+    {'req_0': {'code': 0, 'data': {'SubCode': 1, 'Msg': 'unavailable'}}},
+])
+def test_get_comments_surfaces_qq_errors(response):
+    api = API()
+    with patch.object(api, 'rpc', return_value=response):
+        with pytest.raises(QQIOError):
+            api.get_comments('97773')
+
+
+def test_get_comments_empty_result():
+    api = API()
+    response = {'req_0': {'code': 0, 'data': {
+        'SubCode': 0, 'CommentList': {'Comments': []},
+    }}}
+    with patch.object(api, 'rpc', return_value=response):
+        assert api.get_comments('97773') == []
 
 
 def parse_cookie_to_dict(cookie_str):

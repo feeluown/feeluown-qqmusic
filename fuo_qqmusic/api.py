@@ -465,6 +465,40 @@ class API(object):
             return res_data.json()
         raise CodeShouldBe200(res_data)
 
+    def get_comments(self, song_id, *, sort='hot', limit=10):
+        """Get the first comments in QQ Music's selected server-side order."""
+        # AudioEnable=0 includes voice transcriptions in the comment text.
+        method, extra_params = {
+            'hot': ('GetHotCommentList', {'HotType': 1, 'WithAirborne': 0}),
+            'recommended': ('GetRecCommentList', {
+                'Flag': 1, 'CmListUIVer': 1, 'AudioEnable': 0,
+            }),
+            'latest': ('GetNewCommentList', {
+                'HashTagID': '', 'SelfSeeEnable': 1, 'AudioEnable': 0,
+            }),
+        }[sort]
+        params = {
+            'BizType': 1,
+            'BizId': str(song_id),
+            'PageNum': 0,
+            'PageSize': limit,
+            'LastCommentSeqNo': '',
+            'PicEnable': 1,
+            **extra_params,
+        }
+        response = self.rpc({'req_0': {
+            'module': 'music.globalComment.CommentRead',
+            'method': method,
+            'param': params,
+        }})['req_0']
+        CodeShouldBe0.check(response)
+        data = response['data']
+        if data['SubCode'] != 0:
+            raise QQIOError(f"Failed to fetch comments: {data['Msg']} "
+                            f"(code {data['SubCode']})")
+        # QQ may insert pinned comments in addition to the requested page size.
+        return data['CommentList']['Comments'][:limit]
+
     def get_lyric_by_songmid(self, songmid):
         url = api_base_url + '/lyric/fcgi-bin/fcg_query_lyric_new.fcg'
         params = {
