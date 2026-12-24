@@ -1,4 +1,5 @@
 import logging
+from importlib.util import find_spec
 from typing import List, Optional, Protocol, Tuple
 from feeluown.excs import ModelNotFound
 from feeluown.library import (
@@ -43,7 +44,6 @@ from feeluown.utils.reader import create_reader, SequentialReader
 from .api import API
 from .login import read_cookies
 from .excs import QQIOError
-from .i18n import t
 
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,10 @@ class QQProvider(AbstractProvider, ProviderV2):
 
     @property
     def name(self):
+        if find_spec('feeluown.i18n') is None:  # FeelUOwn < 5.1
+            return self.meta.name
+
+        from .i18n import t
         return t('provider-name')
 
     def auto_login(self):

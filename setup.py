@@ -11,9 +11,11 @@ setup(
     author_email='yinshaowen241@gmail.com',
     packages=[
         'fuo_qqmusic',
+        'fuo_qqmusic.i18n',
     ],
     package_data={
-        '': ['assets/*.svg',]
+        'fuo_qqmusic': ['assets/*.svg'],
+        'fuo_qqmusic.i18n': ['*/*.ftl'],
     },
     url='https://github.com/feeluown/feeluown-qqmusic',
     keywords=['feeluown', 'plugin', 'qqmusic'],

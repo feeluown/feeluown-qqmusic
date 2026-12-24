@@ -23,6 +23,25 @@ def album_3913679():
     return _read_json_fixture('album_3913679.json')
 
 
+@pytest.mark.parametrize(('locale', 'name'), [
+    ('zh-CN', 'QQ音乐'),
+    ('en_US', 'QQ Music'),
+    ('ja_JP', 'QQ音楽'),
+])
+def test_provider_name(locale, name, monkeypatch):
+    pytest.importorskip('feeluown.i18n')
+    from fuo_qqmusic import i18n
+
+    monkeypatch.setattr(i18n, '_DEFAULT_LOCALE', locale)
+    monkeypatch.setattr(i18n, '_l10n', None)
+    assert provider.name == name
+
+
+def test_provider_name_without_i18n():
+    with patch('fuo_qqmusic.provider.find_spec', return_value=None):
+        assert provider.name == 'QQ 音乐'
+
+
 def test_provider_album_get(album_3913679):
     patch.object(API, 'album_detail', return_value=album_3913679)
     album = provider.album_get('3913679')
