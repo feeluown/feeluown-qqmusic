@@ -20,6 +20,10 @@ pip3 install fuo-qqmusic
 [操作示例](https://github.com/feeluown/feeluown-qqmusic/issues/6)。
 
 ## changelog
+### 1.0.17 (2026-12-24)
+- 歌曲评论支持按热门、推荐、最新排序（需配合支持评论排序的 FeelUOwn 版本）
+- 音乐源名称支持中文、英文和日文（FeelUOwn 5.1 及以上）
+
 ### 1.0.16 (2026-02-03)
 - 支持更新的 marshmallow 版本
 
