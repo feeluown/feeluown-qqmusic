@@ -1,13 +1,14 @@
 import json
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
-from feeluown.library import BriefSongModel
+from feeluown.library import BriefSongModel, NoUserLoggedIn, UserModel
 
 from fuo_qqmusic import provider
 from fuo_qqmusic.api import API
+from fuo_qqmusic.excs import QQIOError
 from fuo_qqmusic.provider import QQProvider
 
 
@@ -76,3 +77,78 @@ def test_provider_song_list_comments_empty():
     song = BriefSongModel(identifier='97773', source='qqmusic')
     with patch.object(provider.api, 'get_comments', return_value=[]):
         assert provider.song_list_comments(song) == []
+
+
+@pytest.fixture
+def favorites():
+    qq = QQProvider()
+    qq.api = Mock(spec=API)
+    user = UserModel(source='qqmusic', identifier='17', name='Listener')
+    user.cache_set('fav_pid', '78')
+    qq.auth(user)
+    qq.api.playlist_detail.return_value = {
+        'dirid': 201, 'owndir': 1, 'songids': '123,456,', 'total_song_num': 2,
+        'songlist': [{'id': 123}],
+    }
+    return qq
+
+
+def test_favorite_song_by_exact_id(favorites):
+    song = BriefSongModel(source='qqmusic', identifier='456')
+    assert favorites.current_user_fav_has_song(song)
+    favorites.api.playlist_detail.assert_called_once_with(78, limit=1)
+    assert not favorites.current_user_fav_has_song(
+        BriefSongModel(source='qqmusic', identifier='45')
+    )
+
+
+def test_favorite_song_changes(favorites):
+    old = BriefSongModel(source='qqmusic', identifier='456')
+    new = BriefSongModel(source='qqmusic', identifier='45')
+    assert favorites.current_user_fav_add_song(old)
+    assert favorites.current_user_fav_remove_song(new)
+    favorites.api.playlist_add_songs.assert_not_called()
+    favorites.api.playlist_remove_songs.assert_not_called()
+
+    favorites.api.playlist_add_songs.return_value = True
+    favorites.api.playlist_remove_songs.return_value = False
+    assert favorites.current_user_fav_add_song(new)
+    assert not favorites.current_user_fav_remove_song(old)
+    favorites.api.playlist_add_songs.assert_called_once_with(201, ['45'])
+    favorites.api.playlist_remove_songs.assert_called_once_with(201, ['456'])
+
+
+def test_favorite_song_empty_or_incomplete(favorites):
+    song = BriefSongModel(source='qqmusic', identifier='1')
+    info = favorites.api.playlist_detail.return_value
+    info.update(songids='', total_song_num=0)
+    assert not favorites.current_user_fav_has_song(song)
+    info['total_song_num'] = 1
+    with pytest.raises(QQIOError):
+        favorites.current_user_fav_has_song(song)
+    del info['songids']
+    with pytest.raises(QQIOError):
+        favorites.current_user_fav_add_song(song)
+    favorites.api.playlist_add_songs.assert_not_called()
+
+
+def test_favorite_song_requires_an_owned_playlist(favorites):
+    favorites.api.playlist_detail.return_value['owndir'] = 0
+    with pytest.raises(NoUserLoggedIn):
+        favorites.current_user_fav_remove_song(
+            BriefSongModel(source='qqmusic', identifier='123')
+        )
+    favorites.api.playlist_remove_songs.assert_not_called()
+
+
+def test_favorite_song_rejects_wrong_provider_and_logged_out(favorites):
+    with pytest.raises(ValueError):
+        favorites.current_user_fav_add_song(
+            BriefSongModel(source='other', identifier='123')
+        )
+    favorites.auth(None)
+    with pytest.raises(NoUserLoggedIn):
+        favorites.current_user_fav_remove_song(
+            BriefSongModel(source='qqmusic', identifier='123')
+        )
+    favorites.api.playlist_detail.assert_not_called()

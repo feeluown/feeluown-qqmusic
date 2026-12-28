@@ -324,7 +324,7 @@ class API(object):
         return js['req_0']['code'] == 0
 
     def playlist_detail(self, pid, offset=0, limit=50):
-        url = api_base_url + '/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
+        url = 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
         params = {
             'type': '1',
             'utf8': '1',
@@ -339,6 +339,8 @@ class API(object):
         js = resp.json()
         if js['code'] != 0:
             raise CodeShouldBe0(js)
+        if not js.get('cdlist'):
+            raise QQIOError('Playlist details unavailable')
         return js['cdlist'][0]
 
     def user_detail(self, uid):
