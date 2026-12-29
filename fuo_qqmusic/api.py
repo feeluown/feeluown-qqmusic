@@ -325,6 +325,8 @@ class API(object):
         js = self._get_json(url, params)
         if js['code'] != 0:
             raise CodeShouldBe0(js)
+        if not js.get('cdlist'):
+            raise QQIOError('Playlist details unavailable')
         return js['cdlist'][0]
 
     def user_detail(self, uid):

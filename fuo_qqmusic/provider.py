@@ -6,7 +6,7 @@ from typing import List, Optional, Protocol
 from marshmallow import ValidationError
 from requests import RequestException
 
-from feeluown.excs import ModelNotFound
+from feeluown.excs import ModelNotFound, NoUserLoggedIn
 from feeluown.library import (
     AbstractProvider,
     BriefSongModel,
@@ -491,6 +491,37 @@ class QQProvider(AbstractProvider, ProviderV2):
         playlist = self.playlist_get(fav_pid)
         reader = create_reader(self.playlist_create_songs_rd(playlist))
         return reader.readall()
+
+    def _favorite_song_info(self, song):
+        if song.source != self.identifier:
+            raise ValueError("Expected a QQ Music song")
+        user = self.get_current_user()
+        if user is None:
+            raise NoUserLoggedIn
+
+        # QQ returns the complete comma-separated ID list even when the
+        # detailed song list is paginated. Writes use dirid, not the playlist ID.
+        pid = self._model_cache_get_or_fetch(user, "fav_pid")
+        info = self.api.playlist_detail(int(pid), limit=1)
+        if self.get_current_user() is not user or not info.get("owndir"):
+            raise NoUserLoggedIn
+        songids = info.get("songids")
+        ids = songids.strip(",").split(",") if songids else []
+        if len(ids) != info.get("total_song_num") or "dirid" not in info:
+            raise QQIOError("Incomplete favorite song list")
+        return info["dirid"], song.identifier in ids
+
+    def current_user_fav_has_song(self, song):
+        _, liked = self._favorite_song_info(song)
+        return liked
+
+    def current_user_fav_add_song(self, song):
+        dirid, liked = self._favorite_song_info(song)
+        return liked or self.api.playlist_add_songs(dirid, [song.identifier])
+
+    def current_user_fav_remove_song(self, song):
+        dirid, liked = self._favorite_song_info(song)
+        return not liked or self.api.playlist_remove_songs(dirid, [song.identifier])
 
     def current_user_fav_create_albums_rd(self):
         user = self.get_current_user()

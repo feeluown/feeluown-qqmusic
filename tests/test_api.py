@@ -6,6 +6,13 @@ from fuo_qqmusic.api import API
 from fuo_qqmusic.excs import QQIOError
 
 
+def test_playlist_detail_unavailable():
+    with patch('fuo_qqmusic.api.requests.get') as get:
+        get.return_value.json.return_value = {'code': 0, 'cdlist': []}
+        with pytest.raises(QQIOError):
+            API().playlist_detail(78, limit=1)
+
+
 @pytest.mark.parametrize(('sort', 'method', 'extra_params'), [
     ('hot', 'GetHotCommentList', {'HotType': 1, 'WithAirborne': 0}),
     ('recommended', 'GetRecCommentList', {
