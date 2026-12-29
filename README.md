@@ -16,8 +16,18 @@ pip3 install fuo-qqmusic
 ## 使用说明
 
 ### 登录
-在网页登录微信/QQ后（在任意网站），复制请求中的 cookies 至程序登录框，
-[操作示例](https://github.com/feeluown/feeluown-qqmusic/issues/6)。
+
+打开「QQ 音乐」，选择「微信扫码」或「QQ 扫码」，用对应的手机应用扫码并确认。
+整个过程无需打开浏览器。二维码过期后，点击「刷新二维码」即可重试。
+
+扫码登录后，插件会在本地保存登录凭证，并在使用 QQ 音乐时按需续期。
+如果 QQ 音乐要求重新授权，请右键点击「QQ 音乐」，选择「重新登录」。
+
+升级后原有的 Cookie 仍然可用。要启用自动续期，请选择「重新登录」并扫码一次。
+如需继续用网页登录或手动粘贴 Cookie，点击「其他方式登录」即可
+（[Cookie 操作示例](https://github.com/feeluown/feeluown-qqmusic/issues/6)）。
+
+请勿分享 FeelUOwn 数据目录中的 `qqmusic_user_info.json`，其中包含登录凭证。
 
 ## changelog
 ### 1.0.17 (2026-12-24)
