@@ -348,7 +348,6 @@ class QQProvider(AbstractProvider, ProviderV2):
     @staticmethod
     def _load_user(api, identifier):
         data = api.user_detail(identifier)
-        data["creator"]["fav_pid"] = data["mymusic"][0]["id"]
         # 假设使用微信登陆，从网页拿到 cookie，cookie 里面的 uin 是正确的，
         # 而这个接口返回的 uin 则可能是 0，因此手动重置一下。
         data["creator"]["uin"] = identifier
@@ -477,22 +476,30 @@ class QQProvider(AbstractProvider, ProviderV2):
         if user is None:
             return []
         playlists = self._model_cache_get_or_fetch(user, "playlists")
-        fav_pid = self._model_cache_get_or_fetch(user, "fav_pid")
+        fav_pid, found = user.cache_get("fav_pid")
+        if not found:
+            return playlists
         my_love = BriefPlaylistModel(source=SOURCE,
                                      identifier=str(fav_pid),
                                      name='我喜欢')
         return [my_love] + playlists
 
+    @staticmethod
+    def _favorite_playlist_id(user):
+        pid, found = user.cache_get("fav_pid")
+        if not found:
+            raise QQIOError("Favorites playlist unavailable")
+        return int(pid)
+
     def current_user_fav_create_songs_rd(self):
         user = self.get_current_user()
         if user is None:
             return create_reader([])
-        fav_pid = self._model_cache_get_or_fetch(user, "fav_pid")
-        playlist = self.playlist_get(fav_pid)
+        playlist = self.playlist_get(self._favorite_playlist_id(user))
         reader = create_reader(self.playlist_create_songs_rd(playlist))
         return reader.readall()
 
-    def _favorite_song_info(self, song):
+    def _song_favorite(self, song, *, desired=None):
         if song.source != self.identifier:
             raise ValueError("Expected a QQ Music song")
         user = self.get_current_user()
@@ -500,28 +507,32 @@ class QQProvider(AbstractProvider, ProviderV2):
             raise NoUserLoggedIn
 
         # QQ returns the complete comma-separated ID list even when the
-        # detailed song list is paginated. Writes use dirid, not the playlist ID.
-        pid = self._model_cache_get_or_fetch(user, "fav_pid")
-        info = self.api.playlist_detail(int(pid), limit=1)
+        # detailed song list is paginated. Keep both IDs for writes.
+        api = self.api
+        pid = self._favorite_playlist_id(user)
+        info = api.playlist_detail(pid, limit=1)
         if self.get_current_user() is not user or not info.get("owndir"):
             raise NoUserLoggedIn
         songids = info.get("songids")
         ids = songids.strip(",").split(",") if songids else []
         if len(ids) != info.get("total_song_num") or "dirid" not in info:
             raise QQIOError("Incomplete favorite song list")
-        return info["dirid"], song.identifier in ids
+        liked = song.identifier in ids
+        if desired is None:
+            return liked
+        if liked == desired:
+            return True
+        write = api.playlist_add_songs if desired else api.playlist_remove_songs
+        return write(info["dirid"], [song.identifier], tid=pid)
 
     def current_user_fav_has_song(self, song):
-        _, liked = self._favorite_song_info(song)
-        return liked
+        return self._song_favorite(song)
 
     def current_user_fav_add_song(self, song):
-        dirid, liked = self._favorite_song_info(song)
-        return liked or self.api.playlist_add_songs(dirid, [song.identifier])
+        return self._song_favorite(song, desired=True)
 
     def current_user_fav_remove_song(self, song):
-        dirid, liked = self._favorite_song_info(song)
-        return not liked or self.api.playlist_remove_songs(dirid, [song.identifier])
+        return self._song_favorite(song, desired=False)
 
     def current_user_fav_create_albums_rd(self):
         user = self.get_current_user()

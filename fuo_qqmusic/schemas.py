@@ -325,6 +325,7 @@ class _UserPlaylistSchema(Schema):
 class QQUserSchema(Schema):
     creator = fields.Dict(required=True)
     mydiss = fields.Dict(required=True)
+    mymusic = fields.List(fields.Dict(), load_default=list)
 
     @post_load
     def create_model(self, data, **kwargs):
@@ -335,12 +336,15 @@ class QQUserSchema(Schema):
         for each in playlists_data:
             playlist = schema.load(each)
             playlists.append(playlist)
+        # Type 1 is "My Likes". QR profiles can put other shortcuts before it.
+        fav_pid = next((item['id'] for item in data['mymusic']
+                        if item['type'] == 1 and int(item['id']) > 0), None)
         data = dict(
             identifier=creator["uin"],
             source=SOURCE,
             mid=creator["encrypt_uin"],
             name=creator["nick"],
-            fav_pid=creator["fav_pid"],
+            fav_pid=fav_pid,
             avatar_url=creator["headpic"],
             playlists=playlists,
         )

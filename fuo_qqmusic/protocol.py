@@ -28,8 +28,8 @@ def get_sign(data):
     return 'zza' + prefix + digest
 
 
-def login_request(udid, login_type, params, *, qq_connect=False, auth=None):
-    """Exchange a confirmed login code or renew an existing QQ Music session."""
+def client_request(udid, login_type, payload, *, auth=None):
+    """Send a request with the QQ Music client identity used for QR login."""
     comm = {
         'ct': 11, 'cv': 13020508, 'v': 13020508, 'chid': '10003505',
         'tmeAppID': 'qqmusic', 'tmeLoginType': login_type,
@@ -37,13 +37,7 @@ def login_request(udid, login_type, params, *, qq_connect=False, auth=None):
     }
     if auth:
         comm.update(qq=auth['musicid'], authst=auth['musickey'])
-    request = {
-        'module': ('QQConnectLogin.LoginServer' if qq_connect
-                   else 'music.login.LoginServer'),
-        'method': 'QQLogin' if qq_connect else 'Login',
-        'param': params,
-    }
-    body = json.dumps({'comm': comm, 'req': request}, separators=(',', ':'))
+    body = json.dumps({'comm': comm, **payload}, separators=(',', ':'))
     resp = requests.post(
         MUSIC_URL, params={'sign': get_sign(body)}, data=body.encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Referer': 'https://y.qq.com/',
@@ -52,7 +46,21 @@ def login_request(udid, login_type, params, *, qq_connect=False, auth=None):
     )
     resp.raise_for_status()
     root = resp.json()
-    if not isinstance(root, dict) or not isinstance(root.get('req', root), dict):
+    if not isinstance(root, dict):
+        raise QQIOError('Invalid QQ Music response')
+    return root
+
+
+def login_request(udid, login_type, params, *, qq_connect=False, auth=None):
+    """Exchange a confirmed login code or renew an existing QQ Music session."""
+    request = {
+        'module': ('QQConnectLogin.LoginServer' if qq_connect
+                   else 'music.login.LoginServer'),
+        'method': 'QQLogin' if qq_connect else 'Login',
+        'param': params,
+    }
+    root = client_request(udid, login_type, {'req': request}, auth=auth)
+    if not isinstance(root.get('req', root), dict):
         raise QQIOError('Invalid QQ Music login response')
     result = root.get('req', root)
     if root.get('code', 0) or result.get('code', 0):
