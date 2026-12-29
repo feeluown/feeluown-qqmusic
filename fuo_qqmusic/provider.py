@@ -1,10 +1,14 @@
 import logging
 from importlib.util import find_spec
-from typing import List, Optional, Protocol, Tuple
+from threading import Lock
+from typing import List, Optional, Protocol
+
+from marshmallow import ValidationError
+from requests import RequestException
+
 from feeluown.excs import ModelNotFound, NoUserLoggedIn
 from feeluown.library import (
     AbstractProvider,
-    BriefCommentModel,
     BriefSongModel,
     BriefPlaylistModel,
     BriefUserModel,
@@ -31,18 +35,16 @@ from feeluown.library import (
     SupportsCurrentUserDislikeSongsReader,
     SupportsCurrentUserDislikeAddSong,
     SupportsCurrentUserDislikeRemoveSong,
-    SupportsCurrentUserChanged,
     SimpleSearchResult,
     SearchType,
     ModelState,
     ModelType,
-    UserModel,
 )
 from feeluown.media import Media, Quality
 from feeluown.utils.dispatch import Signal
 from feeluown.utils.reader import create_reader, SequentialReader
 from .api import API
-from .login import read_cookies
+from .login import Session
 from .excs import QQIOError
 
 
@@ -85,6 +87,7 @@ class QQProvider(AbstractProvider, ProviderV2):
     def __init__(self):
         super().__init__()
         self.api = API()
+        self._restore_lock = Lock()
         self.current_user_changed = Signal()
 
     def _(self) -> Supports:
@@ -103,31 +106,41 @@ class QQProvider(AbstractProvider, ProviderV2):
         return t('provider-name')
 
     def auto_login(self):
-        cookies = read_cookies()
-        user, err = self.try_get_user_from_cookies(cookies)
-        if user:
-            self.auth(user)
-        else:
-            logger.info(f'Auto login failed: {err}')
-        self.current_user_changed.emit(user)
+        # Startup and the login dialog may both request a restore.
+        with self._restore_lock:
+            if self.has_current_user():
+                return True
+            previous_api = self.api
+            session = Session.load()
+            if not session.cookies:
+                return False
+            try:
+                user = self.verify_session(session)
+            except RequestException:
+                logger.info('Could not restore the QQ Music session')
+                return False
+            if self.api is previous_api:
+                self.activate_session(user, session, save=False)
+            return self.has_current_user()
 
-    def try_get_user_from_cookies(self,
-                                  cookies) -> Tuple[Optional[UserModel], str]:
-        if not cookies:  # is None or empty
-            return None, 'empty cookies'
-
-        uin = provider.api.get_uin_from_cookies(cookies)
-        if uin is None:
-            return None, "can't extract user info from cookies"
-
-        provider.api.set_cookies(cookies)
-        # try to extract current user
+    def verify_session(self, session):
+        # A cancelled scan or a failed login must not change the active account.
+        if not isinstance(session.cookies, dict):
+            raise QQIOError('Missing QQ Music cookies')
+        uid = API.get_uin_from_cookies(session.cookies)
+        if not uid:
+            raise QQIOError('Missing QQ Music account')
         try:
-            user = provider.user_get(uin)
-        except QQIOError:
-            provider.api.set_cookies(None)
-            return None, 'get user info with cookies failed, expired cookies?'
-        return user, ''
+            return self._load_user(API(session=session, timeout=10), uid)
+        except (ValidationError, ValueError, KeyError, IndexError) as exc:
+            raise QQIOError('Invalid QQ Music profile') from exc
+
+    def activate_session(self, user, session, *, save=True):
+        if save:
+            session.save(user)
+        self.api = API(session=session)
+        self.auth(user)
+        self.current_user_changed.emit(user)
 
     def use_model_v2(self, mtype):
         return mtype in (
@@ -330,7 +343,11 @@ class QQProvider(AbstractProvider, ProviderV2):
         return create_reader(album.songs)
 
     def user_get(self, identifier):
-        data = self.api.user_detail(identifier)
+        return self._load_user(self.api, identifier)
+
+    @staticmethod
+    def _load_user(api, identifier):
+        data = api.user_detail(identifier)
         data["creator"]["fav_pid"] = data["mymusic"][0]["id"]
         # 假设使用微信登陆，从网页拿到 cookie，cookie 里面的 uin 是正确的，
         # 而这个接口返回的 uin 则可能是 0，因此手动重置一下。
@@ -386,8 +403,7 @@ class QQProvider(AbstractProvider, ProviderV2):
                     for card in batch['v_card']:
                         if (card['extra_info'].get(
                                 'moduleID', '').startswith('recforyou') and
-                                card['jumptype'] == 10014  # 10014->playlist
-                            ):
+                                card['jumptype'] == 10014):  # 10014 -> playlist
                             card = card
                             break
         if card is None:
