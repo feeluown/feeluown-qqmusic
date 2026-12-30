@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from feeluown.library import BriefSongModel
 
 from fuo_qqmusic import login
 from fuo_qqmusic.api import API, CodeShouldBe0
@@ -20,7 +21,7 @@ USER = SimpleNamespace(identifier='10086', name='Listener')
 NOW = 1800000000
 PROFILE = {
     'creator': {'nick': USER.name, 'uin': 0, 'headpic': '', 'encrypt_uin': 'test'},
-    'mymusic': [{'id': 201}],
+    'mymusic': [{'type': 1, 'id': '78'}],
     'mydiss': {'list': []},
 }
 
@@ -60,11 +61,14 @@ def renewed():
 def test_restore_renews_and_rotates_credentials_before_profile(channel, account_file):
     make_session(channel).save(USER)
     requests.post.side_effect = [renewed()]
-    requests.get.side_effect = [reply({'code': 0, 'data': PROFILE})]
+    profile = dict(PROFILE, mymusic=[
+        {'type': 5, 'id': '0'}, {'type': 1, 'id': '78'}, {'type': 2, 'id': '0'},
+    ])
+    requests.get.side_effect = [reply({'code': 0, 'data': profile})]
     provider = QQProvider()
     assert provider.auto_login()
     assert provider.get_current_user().identifier == USER.identifier
-    assert provider.current_user_list_playlists()[0].identifier == '201'
+    assert provider.current_user_list_playlists()[0].identifier == '78'
     request = json.loads(requests.post.call_args.kwargs['data'])
     assert request['comm']['udid'] == 'device'
     params = request['req']['param']
@@ -99,8 +103,99 @@ def test_plain_cookie_account_survives_upgrade(account_file):
     provider = QQProvider()
     assert provider.auto_login()
     assert provider.get_current_user().identifier == '10086'
+    assert provider.current_user_list_playlists()[0].identifier == '78'
     assert json.loads(account_file.read_text()) == old
     assert requests.get.call_args.kwargs['cookies'] == old['cookies']
+    requests.post.assert_not_called()
+
+
+def test_favorite_lookup_uses_the_profile_entry_type():
+    profile = dict(PROFILE, mymusic=[
+        {'type': 5, 'id': '93'}, {'type': 1, 'id': '78'}, {'type': 2, 'id': '0'},
+    ])
+    requests.get.side_effect = [
+        reply({'code': 0, 'data': profile}),
+        reply({'code': 0, 'cdlist': [{
+            'dirid': 201, 'owndir': 1, 'songids': '123,', 'total_song_num': 1,
+        }]}),
+    ]
+    make_session(remaining=259200).save(USER)
+    provider = QQProvider()
+    assert provider.auto_login()
+    song = BriefSongModel(source='qqmusic', identifier='123')
+    assert provider.current_user_fav_has_song(song)
+    assert requests.get.call_args.kwargs['params']['disstid'] == 78
+
+
+@pytest.mark.parametrize('entries', [
+    [], [{'type': 5, 'id': '93'}], [{'type': 1, 'id': '0'}],
+])
+def test_missing_favorites_does_not_break_login_or_target_another_list(entries):
+    profile = dict(PROFILE, mymusic=entries, mydiss={
+        'list': [{'dissid': 93, 'title': 'Another playlist'}],
+    })
+    requests.get.side_effect = [reply({'code': 0, 'data': profile})]
+    make_session(remaining=259200).save(USER)
+    provider = QQProvider()
+    assert provider.auto_login()
+    assert [p.identifier for p in provider.current_user_list_playlists()] == ['93']
+    song = BriefSongModel(source='qqmusic', identifier='123')
+    with pytest.raises(QQIOError):
+        provider.current_user_fav_add_song(song)
+    requests.get.assert_called_once()
+    requests.post.assert_not_called()
+
+
+@pytest.mark.parametrize('channel', [QQ, WECHAT])
+@pytest.mark.parametrize('add', [True, False])
+def test_favorites_use_the_renewed_session_and_both_ids(channel, add):
+    api = API(session=make_session(channel))
+    requests.post.side_effect = [
+        renewed(),
+        reply({'code': 0, 'req_0': {'code': 0, 'data': {'retCode': 0}}}),
+    ]
+    change = api.playlist_add_songs if add else api.playlist_remove_songs
+    assert change(201, ['45'], tid=78)
+    kwargs = requests.post.call_args.kwargs
+    payload = json.loads(kwargs['data'])
+    assert payload['comm']['tmeLoginType'] == channel
+    assert payload['comm']['qq'] == USER.identifier
+    assert payload['comm']['authst'] == 'rotated'
+    assert payload['comm']['udid'] == 'device'
+    assert payload['req_0'] == {
+        'module': 'music.musicasset.PlaylistDetailWrite',
+        'method': 'AddSonglist' if add else 'DelSonglist',
+        'param': {'dirId': 201, 'tid': 78, 'bFmtUtf8': True,
+                  'v_songInfo': [{'songId': 45, 'songType': 0}]},
+    }
+    assert not kwargs['allow_redirects']
+    assert set(kwargs['params']) == {'sign'}
+    assert b'refresh' not in kwargs['data']
+    requests.get.assert_not_called()
+
+
+@pytest.mark.parametrize('block', [
+    {'code': 80105, 'data': {'retCode': 0}},
+    {'code': 0, 'data': {'retCode': 1}},
+    {'code': 0, 'data': {}},
+])
+def test_failed_favorite_write_is_not_repeated_or_reported_as_success(block):
+    api = API(session=make_session(remaining=259200))
+    requests.post.side_effect = [reply({'code': 0, 'req_0': block})]
+    assert not api.playlist_add_songs(201, ['45'], tid=78)
+    requests.post.assert_called_once()
+    requests.get.assert_not_called()
+
+
+def test_cookie_login_and_regular_playlists_keep_the_web_api():
+    api = API(session=Session({'uin': '123', 'qqmusic_key': 'web'}))
+    response = reply({'code': 0, 'req_0': {'code': 0, 'data': {'retCode': 0}}})
+    requests.get.side_effect = [response, response]
+    assert api.playlist_add_songs(201, ['45'], tid=78)
+    api = API(session=make_session(remaining=259200))
+    assert api.playlist_remove_songs(401, ['45'])
+    params = json.loads(requests.get.call_args.kwargs['params']['data'])
+    assert 'tid' not in params['req_0']['param']
     requests.post.assert_not_called()
 
 

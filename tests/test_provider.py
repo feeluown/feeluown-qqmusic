@@ -114,8 +114,8 @@ def test_favorite_song_changes(favorites):
     favorites.api.playlist_remove_songs.return_value = False
     assert favorites.current_user_fav_add_song(new)
     assert not favorites.current_user_fav_remove_song(old)
-    favorites.api.playlist_add_songs.assert_called_once_with(201, ['45'])
-    favorites.api.playlist_remove_songs.assert_called_once_with(201, ['456'])
+    favorites.api.playlist_add_songs.assert_called_once_with(201, ['45'], tid=78)
+    favorites.api.playlist_remove_songs.assert_called_once_with(201, ['456'], tid=78)
 
 
 def test_favorite_song_empty_or_incomplete(favorites):

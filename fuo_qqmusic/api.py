@@ -11,7 +11,7 @@ from enum import Enum
 import requests
 from .excs import QQIOError
 from .login import Session
-from .protocol import LOGIN_EXPIRED, MUSIC_URL, djb2, get_sign
+from .protocol import LOGIN_EXPIRED, MUSIC_URL, client_request, djb2, get_sign
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +76,14 @@ class API(object):
         uid = cookies.get('wxuin') or cookies.get('uin')
         return str(uid).lstrip('o') if uid else None
 
-    def _get_json(self, url, params, *, subrequests=()):
+    def _get_json(self, url, params, *, subrequests=(), timeout=None):
         """Refresh before use, then retry an explicit login rejection at most once."""
         session = self.session
 
         def send(cookies):
             query = params(cookies) if callable(params) else params
             response = requests.get(url, params=query, headers=self._headers,
-                                    cookies=cookies, timeout=self._timeout,
+                                    cookies=cookies, timeout=timeout or self._timeout,
                                     allow_redirects=False)
             response.raise_for_status()
             result = response.json()
@@ -281,35 +281,44 @@ class API(object):
         resp = requests.get(url, params=params)
         return resp.json()['data']
 
-    def playlist_remove_songs(self, playlist_id, song_id_list):
-        payload = {
-            'req_0': {
-                'method': 'DelSonglist',
-                'module': 'music.musicasset.PlaylistDetailWrite',
-                'param': {
-                    'dirId': playlist_id,  # int
-                    'v_songInfo': [{'songId': int(song_id), 'songType': 0}
-                                   for song_id in song_id_list]
-                }
-            }
-        }
-        js = self.rpc(payload)
-        return js['req_0']['code'] == 0
+    def playlist_remove_songs(self, playlist_id, song_id_list, *, tid=None):
+        return self._change_songs('DelSonglist', playlist_id, song_id_list, tid)
 
-    def playlist_add_songs(self, playlist_id, song_id_list):
-        payload = {
-            'req_0': {
-                'method': 'AddSonglist',
-                'module': 'music.musicasset.PlaylistDetailWrite',
-                'param': {
-                    'dirId': int(playlist_id),  # int
-                    'v_songInfo': [{'songId': int(song_id), 'songType': 0}
-                                   for song_id in song_id_list]
-                }
-            }
+    def playlist_add_songs(self, playlist_id, song_id_list, *, tid=None):
+        return self._change_songs('AddSonglist', playlist_id, song_id_list, tid)
+
+    def _change_songs(self, method, dirid, song_ids, tid):
+        params = {
+            'dirId': int(dirid),
+            'v_songInfo': [{'songId': int(s), 'songType': 0} for s in song_ids],
         }
-        js = self.rpc(payload)
-        return js['req_0']['code'] == 0
+        payload = {'req_0': {
+            'module': 'music.musicasset.PlaylistDetailWrite',
+            'method': method,
+            'param': params,
+        }}
+        if tid is None:
+            return self.rpc(payload)['req_0']['code'] == 0
+
+        params.update(tid=tid, bFmtUtf8=True)
+        # QR sessions can read a playlist via the web API but writes to My Likes
+        # may be rejected with 80105. Use the original authenticated session.
+        if self.session.credentials:
+            self.session.cookies_for_request()
+            auth = self.session.credentials
+            result = client_request(auth['udid'], auth['loginType'], payload, auth=auth)
+        else:
+            result = self.rpc(payload)
+        if result.get('code') != 0:
+            raise QQIOError('QQ Music playlist update failed')
+        block = result.get('req_0') or {}
+        code = block.get('code')
+        retcode = (block.get('data') or {}).get('retCode')
+        if code != 0 or retcode != 0:
+            logger.warning('QQ Music %s failed (code=%s, retCode=%s)',
+                           method, code, retcode)
+            return False
+        return True
 
     def playlist_detail(self, pid, offset=0, limit=50):
         url = api_base_url + '/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
@@ -322,7 +331,7 @@ class API(object):
             'song_begin': offset,
             'song_num': limit,
         }
-        js = self._get_json(url, params)
+        js = self._get_json(url, params, timeout=10)
         if js['code'] != 0:
             raise CodeShouldBe0(js)
         if not js.get('cdlist'):
