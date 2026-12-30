@@ -4,7 +4,7 @@ from .provider import provider
 
 __alias__ = 'QQ 音乐'
 __feeluown_version__ = '1.1.0'
-__version__ = '1.0.17'
+__version__ = '1.0.18'
 __desc__ = 'QQ 音乐'
 
 logger = logging.getLogger(__name__)
